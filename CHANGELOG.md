@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.1.1] - 2026-12-07
+
+### Fixed
+
+- Firefox (and other players) paused at random, mostly right after play or on a new video:
+  the kernel SIGKILLed filter-chain (about 1 in 10-20 stream starts) because its real-time
+  data thread ran past rtkit's 200 ms RLIMIT_RTTIME, and the sink vanished. `install.sh`
+  now writes `~/.config/pipewire/filter-chain.conf` without the real-time module (only if
+  you have no filter-chain.conf of your own; `uninstall.sh` removes it): 0 kills in 40
+  stream starts, no new xruns.
+- Rear did almost nothing on music. Rear is back to cross-mixing (shared part cancelled,
+  difference boosted) and feeding the side channels, which makes the upmixed rear ambience
+  of music louder and wider (+8 dB on Behind, +10 dB on Spread). Each rear channel also gets
+  its own random-phase all-pass copy (`rooms/decor.wav`), so a sound dead behind you is no
+  longer the same in both ears.
+- Panel clicks on Room and Rear no longer cancel each other, and the panel no longer snaps
+  back while a click is still being sent.
+
+### Changed
+
+- Rear has three steps: Off / Behind / Spread. Room's first step is labelled Off.
+- Rooms are stronger and more different: wet level -8 / -6 / -5 dB, level-matched to Off.
+  Every room impulse response is 0.35 s; Hall and Church get their long tail from three
+  delay taps, which keeps the chain light.
+
+### Added
+
+- IPC: `omarchy-shell omar.soundfx room 0-3` and `wide 0-2`.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

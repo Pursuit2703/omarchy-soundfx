@@ -50,13 +50,32 @@ for f in "$here"/rooms/*.wav; do
   put "$f" "$rooms/$(basename "$f")" 644 && room_changed=1 || true
 done
 
+conf_changed=0
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 python3 -c 'import sys; sys.stdout.write(open(sys.argv[1]).read().replace("@HRIR@", sys.argv[2]).replace("@ROOMS@", sys.argv[3]))' \
   "$here/pipewire/virtual-surround-razer.conf" "$hrir" "$rooms" > "$tmp"
 
+# filter-chain without real-time scheduling. Under rtkit its data thread gets a 200 ms
+# RLIMIT_RTTIME, and the kernel SIGKILLed the whole chain when a stream started (the sink
+# vanished and browsers paused). Only written if you have no filter-chain.conf of your own.
+fc_user="$HOME/.config/pipewire/filter-chain.conf"
+fc_marker="# soundfx: no real-time module"
+if [[ ! -f "$fc_user" ]] || grep -qF "$fc_marker" "$fc_user"; then
+  python3 - "$fc_marker" > "$tmp.fc" <<'PY'
+import sys
+s = open("/usr/share/pipewire/filter-chain.conf").read()
+a = s.find("    { name = libpipewire-module-rt")
+if a >= 0:
+    b = s.index("    }\n", s.index("flags", a)) + 6
+    s = s[:a] + "    " + sys.argv[1] + " (written by omar.soundfx install.sh)\n" + s[b:]
+sys.stdout.write(s)
+PY
+  put "$tmp.fc" "$fc_user" 644 && conf_changed=1 || true
+  rm -f "$tmp.fc"
+fi
+
 bin_changed=0
-conf_changed=0
 put "$here/bin/soundfx" "$HOME/.local/bin/soundfx" 755 && bin_changed=1 || true
 put "$here/soundfx.service" "$unit_dir/soundfx.service" 644 && bin_changed=1 || true
 put "$tmp" "$conf_dir/virtual-surround-razer.conf" 644 && conf_changed=1 || true

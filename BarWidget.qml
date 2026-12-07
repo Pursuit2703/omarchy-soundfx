@@ -414,12 +414,14 @@ BarWidget {
 
   onUiOnChanged: if (uiOn) { burstAnim.restart() }
 
-  // omarchy-shell omar.soundfx on|off|toggle|open|close  (handy for keybinds)
+  // omarchy-shell omar.soundfx on|off|toggle|room 0-3|wide 0-2|open|close  (handy for keybinds)
   IpcHandler {
     target: "omar.soundfx"
     function on(): void { root.setOn(true) }
     function off(): void { root.setOn(false) }
     function toggle(): void { root.setOn(!root.uiOn) }
+    function room(n: int): void { root.setRoom(Math.max(0, Math.min(3, n))) }
+    function wide(n: int): void { root.setWide(Math.max(0, Math.min(2, n))) }
     function open(): void { root.popupOpen = true }
     function close(): void { root.popupOpen = false }
   }

@@ -19,11 +19,22 @@ BASS_DB = [0.0, 5.0, 10.0]  # Soft / Normal / Deep low-shelf boost
 LEVEL_DB = -5.5
 # Room presets: 0 dry, 1 room, 2 hall, 3 cathedral. Wet level (dB) of each room's reverb.
 ROOM_WET_DB = [None, -8.0, -6.0, -5.0]
-# Rear spread: a sound dead behind you (same in both rear channels) gets part of that shared
-# part cancelled (RL - k*RR) and is also sent to the side speakers, so it splits into
-# rear-left and rear-right instead of one blob behind your head.
-# Level 0 off, 1 "Behind" (gentle), 2 "Spread" (strong): (cancel k, side gain)
-WIDE_LEVELS = [(0.0, 0.0), (-0.5, 0.8), (-0.9, 1.0)]
+# Each room's IR is only 0.35 s (long convolvers got filter-chain killed). Hall and Church
+# stretch it with three delayed, darkened copies: (delays s, tap gains). Taps 1 and 3 cross
+# over from the other ear, so the tail is wide.
+ROOM_TAPS = [None, ((0.23, 0.41, 0.67), (0.0, 0.0, 0.0)),
+             ((0.23, 0.41, 0.67), (0.55, 0.35, 0.2)),
+             ((0.31, 0.59, 0.97), (0.7, 0.5, 0.33))]
+# Rear spread, three parts:
+# - cross: RL - k*RR cancels what both rear channels share and boosts what differs, so
+#   the rear ambience of music (upmixed, opposite in the two rear channels) gets louder
+#   and wider: +7.6 dB on Behind, +9.6 dB on Spread (measured);
+# - side: the rear channels also feed the side channels, pulling them out to the left and right;
+# - decor: each rear channel gets its own random-phase all-pass copy (rooms/decor.wav), so a
+#   sound dead behind you (same in both rear channels) is no longer the same in both ears and
+#   splits into rear-left and rear-right (interaural correlation 1.00 -> 0.75 on Spread).
+# Level 0 off, 1 "Behind" (gentle), 2 "Spread" (strong): (cross, decor, side)
+WIDE_LEVELS = [(0.0, 0.0, 0.0), (-0.5, 0.4, 0.8), (-0.9, 1.0, 1.0)]
 SAFETY_NET_S = 10.0
 DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "soundfx")
 STATE, STATUS, PID, LOCK = (os.path.join(DIR, n) for n in ("state.json", "status.json", "daemon.pid", "lock"))
@@ -107,17 +118,29 @@ def set_fx(bass, room, wide):
            o.get("info", {}).get("props", {}).get("node.name") == RAZER:
             # Level-match to plain stereo, and trim by half the bass boost so Deep keeps headroom.
             wet = ROOM_WET_DB[room]
-            # Reverb adds energy: trim the mix so every room is as loud as Dry.
-            room_db = 0.0 if wet is None else -10 * math.log10(1 + 10 ** (wet / 10))
+            # Reverb adds energy: trim the mix so every room is as loud as Off.
+            room_db = 0.0
+            if wet is not None:
+                tail_pow = 1 + sum(g * g for g in ROOM_TAPS[room][1])
+                room_db = -10 * math.log10(1 + 10 ** (wet / 10) * tail_pow)
             trim = 10 ** ((LEVEL_DB - db / 2 + room_db) / 20)
             params = ['"bassL:Gain" %.1f' % db, '"bassR:Gain" %.1f' % db]
             params += ['"mix%s:Gain %d" %.4f' % (side, i, trim) for side in "LR" for i in range(1, 9)]
             for k in range(1, 4):
                 g = 10 ** (wet / 20) if wet is not None and k == room else 0.0
-                params += ['"out%s:Gain %d" %.4f' % (side, k + 1, g) for side in "LR"]
-            cross, side_g = WIDE_LEVELS[wide]
-            params += ['"rearIn%s:Gain 2" %.2f' % (s, cross) for s in "LR"]
-            params += ['"sideIn%s:Gain 2" %.2f' % (s, side_g) for s in "LR"]
+                params += ['"wet%s:Gain %d" %.4f' % (side, k, g) for side in "LR"]
+            if wet is not None:
+                delays, gains = ROOM_TAPS[room]
+                for t in range(3):
+                    params += ['"tap%d%s:Delay (s)" %.3f' % (t + 1, side, delays[t]) for side in "LR"]
+                    params += ['"tail%s:Gain %d" %.3f' % (side, t + 1, gains[t]) for side in "LR"]
+            else:
+                params += ['"tail%s:Gain %d" 0.0' % (side, t + 1) for side in "LR" for t in range(3)]
+            cross, decor, side_g = WIDE_LEVELS[wide]
+            params += ['"rearIn%s:Gain 1" 1.0' % s for s in "LR"]
+            params += ['"rearIn%s:Gain 2" %.3f' % (s, cross) for s in "LR"]
+            params += ['"rearIn%s:Gain 3" %.3f' % (s, decor) for s in "LR"]
+            params += ['"sideIn%s:Gain 2" %.3f' % (s, side_g) for s in "LR"]
             run("pw-cli", "s", str(o["id"]), "Props", "{ params = [ %s ] }" % " ".join(params))
             return True
     return False
