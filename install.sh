@@ -6,6 +6,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 hrir="${SOUNDFX_HRIR:-$HOME/.config/pipewire/hrir/razer.wav}"
+rooms="$HOME/.config/pipewire/hrir/rooms"
 conf_dir="$HOME/.config/pipewire/filter-chain.conf.d"
 unit_dir="$HOME/.config/systemd/user"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/soundfx"
@@ -13,7 +14,7 @@ marker="$state_dir/installed"
 
 stamp() {
   (cd "$here" && cat install.sh bin/soundfx soundfx.service \
-    pipewire/virtual-surround-razer.conf hrir/razer.wav | sha256sum | cut -d' ' -f1)
+    pipewire/virtual-surround-razer.conf hrir/razer.wav rooms/*.wav | sha256sum | cut -d' ' -f1)
 }
 
 if [[ "${1:-}" == "--check" ]]; then
@@ -44,10 +45,15 @@ put() {
   install -Dm"$3" "$1" "$2"
 }
 
+room_changed=0
+for f in "$here"/rooms/*.wav; do
+  put "$f" "$rooms/$(basename "$f")" 644 && room_changed=1 || true
+done
+
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-python3 -c 'import sys; sys.stdout.write(open(sys.argv[1]).read().replace("@HRIR@", sys.argv[2]))' \
-  "$here/pipewire/virtual-surround-razer.conf" "$hrir" > "$tmp"
+python3 -c 'import sys; sys.stdout.write(open(sys.argv[1]).read().replace("@HRIR@", sys.argv[2]).replace("@ROOMS@", sys.argv[3]))' \
+  "$here/pipewire/virtual-surround-razer.conf" "$hrir" "$rooms" > "$tmp"
 
 bin_changed=0
 conf_changed=0
@@ -57,7 +63,7 @@ put "$tmp" "$conf_dir/virtual-surround-razer.conf" 644 && conf_changed=1 || true
 
 systemctl --user daemon-reload
 systemctl --user enable filter-chain.service soundfx.service
-if (( conf_changed )) || ! systemctl --user is-active --quiet filter-chain.service; then
+if (( conf_changed || room_changed )) || ! systemctl --user is-active --quiet filter-chain.service; then
   systemctl --user restart filter-chain.service
 fi
 if (( bin_changed )) || ! systemctl --user is-active --quiet soundfx.service; then

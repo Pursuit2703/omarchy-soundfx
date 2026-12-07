@@ -5,9 +5,9 @@ State (on/off, bass) lives in ~/.local/state/soundfx/state.json. A daemon watche
 PipeWire and, on every stream/sink event, moves every app stream onto the right
 sink until reality matches the state. The CLI works without the daemon too.
 
-  soundfx toggle | on | off | bass 0|1|2 | status | reconcile | daemon
+  soundfx toggle | on | off | bass 0|1|2 | room 0|1|2|3 | wide 0|1|2|off|on|toggle | status | reconcile | daemon
 """
-import atexit, fcntl, json, os, signal, subprocess, sys, tempfile, time, select
+import atexit, fcntl, json, math, os, signal, subprocess, sys, tempfile, time, select
 
 RAZER = "effect_input.razer_surround_7_1"
 PLAIN_HINT = "analog-stereo"
@@ -17,6 +17,13 @@ BASS_DB = [0.0, 5.0, 10.0]  # Soft / Normal / Deep low-shelf boost
 # The HRIR chain measured 5.7 dB louder than plain stereo on the same music, so the
 # mix is cut by this much: turning surround on or off no longer changes the loudness.
 LEVEL_DB = -5.5
+# Room presets: 0 dry, 1 room, 2 hall, 3 cathedral. Wet level (dB) of each room's reverb.
+ROOM_WET_DB = [None, -8.0, -6.0, -5.0]
+# Rear spread: a sound dead behind you (same in both rear channels) gets part of that shared
+# part cancelled (RL - k*RR) and is also sent to the side speakers, so it splits into
+# rear-left and rear-right instead of one blob behind your head.
+# Level 0 off, 1 "Behind" (gentle), 2 "Spread" (strong): (cancel k, side gain)
+WIDE_LEVELS = [(0.0, 0.0), (-0.5, 0.8), (-0.9, 1.0)]
 SAFETY_NET_S = 10.0
 DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "soundfx")
 STATE, STATUS, PID, LOCK = (os.path.join(DIR, n) for n in ("state.json", "status.json", "daemon.pid", "lock"))
@@ -45,7 +52,16 @@ def read_state():
         bass = min(2, max(0, int(s.get("bass", 1))))
     except (TypeError, ValueError):
         bass = 1
-    return {"on": bool(s.get("on", False)), "bass": bass}
+    try:
+        room = min(3, max(0, int(s.get("room", 0))))
+    except (TypeError, ValueError):
+        room = 0
+    w = s.get("wide", 0)
+    try:
+        wide = min(2, max(0, int(w)))  # old state files stored true/false
+    except (TypeError, ValueError):
+        wide = 0
+    return {"on": bool(s.get("on", False)), "bass": bass, "room": room, "wide": wide}
 
 
 def atomic(path, data):
@@ -78,8 +94,9 @@ def write_status(status):
     _last_status[0] = key
 
 
-def set_bass(db):
-    """Live gain change on the filter chain, no restart."""
+def set_fx(bass, room, wide):
+    """Live bass, room and rear-spread change on the filter chain, no restart."""
+    db = BASS_DB[bass]
     dump = run("pw-dump", timeout=5)
     try:
         nodes = json.loads(dump)
@@ -89,9 +106,18 @@ def set_bass(db):
         if o.get("type") == "PipeWire:Interface:Node" and \
            o.get("info", {}).get("props", {}).get("node.name") == RAZER:
             # Level-match to plain stereo, and trim by half the bass boost so Deep keeps headroom.
-            trim = 10 ** ((LEVEL_DB - db / 2) / 20)
+            wet = ROOM_WET_DB[room]
+            # Reverb adds energy: trim the mix so every room is as loud as Dry.
+            room_db = 0.0 if wet is None else -10 * math.log10(1 + 10 ** (wet / 10))
+            trim = 10 ** ((LEVEL_DB - db / 2 + room_db) / 20)
             params = ['"bassL:Gain" %.1f' % db, '"bassR:Gain" %.1f' % db]
             params += ['"mix%s:Gain %d" %.4f' % (side, i, trim) for side in "LR" for i in range(1, 9)]
+            for k in range(1, 4):
+                g = 10 ** (wet / 20) if wet is not None and k == room else 0.0
+                params += ['"out%s:Gain %d" %.4f' % (side, k + 1, g) for side in "LR"]
+            cross, side_g = WIDE_LEVELS[wide]
+            params += ['"rearIn%s:Gain 2" %.2f' % (s, cross) for s in "LR"]
+            params += ['"sideIn%s:Gain 2" %.2f' % (s, side_g) for s in "LR"]
             run("pw-cli", "s", str(o["id"]), "Props", "{ params = [ %s ] }" % " ".join(params))
             return True
     return False
@@ -168,7 +194,7 @@ def daemon():
             pass
     signal.signal(signal.SIGUSR1, wake)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    last_bass = [None]
+    last_fx = [None]
     while True:
         # Unbuffered: select() must see every pending event, not just the first line of a burst.
         sub = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, bufsize=0)
@@ -190,7 +216,7 @@ def daemon():
                     if "sink-input" in line or "server" in line or (" sink " in line and ("'new'" in line or "'remove'" in line)):
                         dirty[0] = True
                     if " sink " in line and "'new'" in line:
-                        last_bass[0] = None  # filter chain may have been recreated: re-apply bass
+                        last_fx[0] = None  # filter chain may have been recreated: re-apply bass, room, spread
             if time.time() - last > SAFETY_NET_S:
                 dirty[0] = True  # safety net
             if dirty[0]:
@@ -198,11 +224,12 @@ def daemon():
                 time.sleep(0.03)
                 try:
                     status = reconcile()
-                    if status["razer"] and last_bass[0] != status["bass"]:
-                        if set_bass(BASS_DB[status["bass"]]):
-                            last_bass[0] = status["bass"]
+                    fx = (status["bass"], status["room"], status["wide"])
+                    if status["razer"] and last_fx[0] != fx:
+                        if set_fx(*fx):
+                            last_fx[0] = fx
                     if not status["razer"]:
-                        last_bass[0] = None
+                        last_fx[0] = None
                 except Exception as e:
                     print("reconcile error:", e, file=sys.stderr)
                 last = time.time()
@@ -214,16 +241,23 @@ def main():
     if cmd == "daemon":
         daemon()
         return
-    if cmd not in ("on", "off", "toggle", "bass", "status", "reconcile"):
+    if cmd not in ("on", "off", "toggle", "bass", "room", "wide", "status", "reconcile"):
         sys.exit(__doc__)
-    if cmd == "bass" and (len(sys.argv) < 3 or sys.argv[2] not in ("0", "1", "2")):
+    arg = sys.argv[2] if len(sys.argv) > 2 else ""
+    if (cmd == "bass" and arg not in ("0", "1", "2")) or (cmd == "room" and arg not in ("0", "1", "2", "3")) \
+       or (cmd == "wide" and arg not in ("0", "1", "2", "on", "off", "toggle")):
         sys.exit(__doc__)
     with lock():
         st = read_state()
         if cmd in ("on", "off", "toggle"):
             st["on"] = (not st["on"]) if cmd == "toggle" else cmd == "on"
         elif cmd == "bass":
-            st["bass"] = min(2, max(0, int(sys.argv[2])))
+            st["bass"] = int(arg)
+        elif cmd == "room":
+            st["room"] = int(arg)
+        elif cmd == "wide":
+            st["wide"] = {"on": 2, "off": 0}.get(arg, None) if arg in ("on", "off") else \
+                (0 if st["wide"] else 2) if arg == "toggle" else int(arg)
         if cmd != "status":
             atomic(STATE, st)
     if cmd != "status":
@@ -233,7 +267,7 @@ def main():
             while time.time() < deadline:
                 try:
                     cur = json.load(open(STATUS))
-                    if cur.get("on") == st["on"] and cur.get("bass") == st["bass"]:
+                    if all(cur.get(k) == st[k] for k in ("on", "bass", "room", "wide")):
                         break
                 except Exception:
                     pass
@@ -241,7 +275,7 @@ def main():
         else:
             s = reconcile()
             if s["razer"]:
-                set_bass(BASS_DB[st["bass"]])
+                set_fx(st["bass"], st["room"], st["wide"])
     try:
         print(json.dumps({**json.load(open(STATUS)), **st}))
     except Exception:

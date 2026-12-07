@@ -8,7 +8,7 @@ systemctl --user disable --now soundfx.service 2>/dev/null || true
 rm -f "$HOME/.config/systemd/user/soundfx.service" \
       "$HOME/.local/bin/soundfx" \
       "$HOME/.config/pipewire/filter-chain.conf.d/virtual-surround-razer.conf"
-rm -rf "$state_dir"
+rm -rf "$state_dir" "$HOME/.config/pipewire/hrir/rooms"
 systemctl --user daemon-reload
 systemctl --user restart filter-chain.service 2>/dev/null || true
 echo "soundfx removed. Run 'omarchy plugin remove omar.soundfx' to delete the plugin files."

@@ -1,8 +1,15 @@
 # omar.soundfx
 
 An Omarchy bar widget that toggles virtual 7.1 surround on headphones, Razer Surround
-style. An orb in the panel switches it on and off, and a Soft / Normal / Deep control
-sets the bass (0 / +5 / +10 dB below 100 Hz). Right-click the bar icon to toggle without opening the panel.
+style. An orb in the panel switches it on and off. Right-click the bar icon to toggle without opening the panel.
+
+Controls in the panel:
+
+- **Bass**: Soft / Normal / Deep (0 / +5 / +10 dB below 100 Hz).
+- **Room**: Off, Room, Hall or Church. Adds a soft, dark reverb (synthetic impulse responses in `rooms/`,
+  made by `tools/make-rooms.py`) so the sound sits in a space instead of inside your head.
+- **Rear**: Off / Behind / Spread. Behind (gentle) and Spread (strong) split a sound that is right behind you into rear-left and
+  rear-right: the part shared by both rear channels is partly cancelled and fed to the side channels.
 
 ## How it works
 
@@ -12,7 +19,7 @@ sets the bass (0 / +5 / +10 dB below 100 Hz). Right-click the bar icon to toggle
   PipeWire and keeps every app stream on the right sink, so new apps and browser tabs
   follow the toggle.
 - `pipewire/virtual-surround-razer.conf` is a PipeWire filter chain: 8 channels through an
-  HRIR convolver to stereo, plus a live-adjustable low-shelf bass stage. It adds a second
+  HRIR convolver to stereo, plus live-adjustable room reverb, rear spread and low-shelf bass stages. It adds a second
   sink named "Razer Surround 7.1" and does not change your default sink.
 
 ## Requirements
@@ -50,7 +57,7 @@ omarchy plugin remove omar.soundfx
 
 ## Control from a keybind
 
-`omarchy-shell omar.soundfx on|off|toggle|open|close`, or `soundfx toggle|on|off|bass 0|1|2|status`.
+`omarchy-shell omar.soundfx on|off|toggle|open|close`, or `soundfx toggle|on|off|bass 0|1|2|room 0|1|2|3|wide on|off|toggle|status`.
 
 ## Licence
 

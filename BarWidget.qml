@@ -20,6 +20,8 @@ BarWidget {
   // What the audio really is (from status.json) and what the UI shows.
   property bool realOn: false
   property int bass: 1
+  property int room: 0
+  property int wide: 0
   property bool available: true
   property bool synced: true
   property bool uiOn: false
@@ -57,6 +59,10 @@ BarWidget {
         var b = Number(s.bass)
         // Same rule as the orb: a fresh bass click wins until the status file catches up.
         if (b >= 0 && b <= 2 && (Date.now() - root.lastBassClickMs > 1500 || b === root.bass)) root.bass = b
+        var r = Number(s.room)
+        if (r >= 0 && r <= 3 && (!root.fxBusy() && Date.now() - root.lastFxClickMs > 1500 || r === root.room)) root.room = r
+        var w = Number(s.wide)
+        if (w >= 0 && w <= 2 && (!root.fxBusy() && Date.now() - root.lastFxClickMs > 1500 || w === root.wide)) root.wide = w
         root.available = s.available !== false
         root.synced = s.synced !== false
         // A fresh click wins for a moment; the status file catches up behind it.
@@ -111,6 +117,93 @@ BarWidget {
     bassSent = n
     bassProc.command = [root.bin, "bass", String(n)]
     bassProc.running = true
+  }
+
+  // Room and rear-spread clicks: one call at a time. Each setting keeps its own latest
+  // request, so a click on one row never cancels a pending click on the other.
+  property var fxPending: ({})
+  property double lastFxClickMs: 0
+  function fxBusy() { return fxProc.running || Object.keys(fxPending).length > 0 }
+  Process {
+    id: fxProc
+    onExited: root.fxFlush()
+  }
+  function fxFlush() {
+    if (fxProc.running) return
+    var keys = Object.keys(fxPending)
+    if (keys.length === 0) return
+    var k = keys[0]
+    var v = fxPending[k]
+    delete fxPending[k]
+    fxProc.command = [root.bin, k, v]
+    fxProc.running = true
+  }
+  function fxAsk(key, val) {
+    lastFxClickMs = Date.now()
+    fxPending[key] = val
+    fxFlush()
+  }
+  function setRoom(n) { room = n; fxAsk("room", String(n)) }
+  function setWide(n) { wide = n; fxAsk("wide", String(n)) }
+
+  // One labelled segmented control: a sliding highlight over equal-width choices.
+  component SegPicker: Row {
+    id: seg
+    property string label
+    property var choices: []
+    property int current: 0
+    signal picked(int index)
+    anchors.horizontalCenter: parent.horizontalCenter
+    spacing: Style.space(10)
+    topPadding: Style.space(6)
+    Text {
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(46)
+      text: seg.label
+      color: Qt.darker(root.fg, 1.4)
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    Rectangle {
+      width: Style.space(210)
+      height: Style.space(28)
+      radius: height / 2
+      color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+      Rectangle {
+        y: Style.space(3)
+        height: parent.height - Style.space(6)
+        width: (parent.width - Style.space(6)) / seg.choices.length
+        radius: height / 2
+        color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.14)
+        x: Style.space(3) + seg.current * width
+        Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutBack } }
+      }
+      Row {
+        anchors.fill: parent
+        anchors.margins: Style.space(3)
+        Repeater {
+          model: seg.choices
+          Item {
+            required property int index
+            required property string modelData
+            width: parent.width / seg.choices.length
+            height: parent.height
+            Text {
+              anchors.centerIn: parent
+              text: modelData
+              color: seg.current === index ? root.fg : Qt.darker(root.fg, 1.4)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: seg.picked(index)
+            }
+          }
+        }
+      }
+    }
   }
 
   // ---- bar icon -----------------------------------------------------------
@@ -313,59 +406,9 @@ BarWidget {
         font.pixelSize: Style.font.caption
       }
 
-      Row {
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Style.space(10)
-        topPadding: Style.space(6)
-        Text {
-          anchors.verticalCenter: parent.verticalCenter
-          text: "Bass"
-          color: Qt.darker(root.fg, 1.4)
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-        Rectangle {
-          width: Style.space(200)
-          height: Style.space(28)
-          radius: height / 2
-          color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
-          Rectangle {
-            id: pick
-            y: Style.space(3)
-            height: parent.height - Style.space(6)
-            width: (parent.width - Style.space(6)) / 3
-            radius: height / 2
-            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.14)
-            x: Style.space(3) + root.bass * width
-            Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutBack } }
-          }
-          Row {
-            anchors.fill: parent
-            anchors.margins: Style.space(3)
-            Repeater {
-              model: ["Soft", "Normal", "Deep"]
-              Item {
-                required property int index
-                required property string modelData
-                width: (parent.width) / 3
-                height: parent.height
-                Text {
-                  anchors.centerIn: parent
-                  text: modelData
-                  color: root.bass === index ? root.fg : Qt.darker(root.fg, 1.4)
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.setBass(index)
-                }
-              }
-            }
-          }
-        }
-      }
+      SegPicker { label: "Bass"; choices: ["Soft", "Normal", "Deep"]; current: root.bass; onPicked: function(i) { root.setBass(i) } }
+      SegPicker { label: "Room"; choices: ["Off", "Room", "Hall", "Church"]; current: root.room; onPicked: function(i) { root.setRoom(i) } }
+      SegPicker { label: "Rear"; choices: ["Off", "Behind", "Spread"]; current: root.wide; onPicked: function(i) { root.setWide(i) } }
     }
   }
 

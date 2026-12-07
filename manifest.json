@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "omar.soundfx",
   "name": "Sound FX",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "author": "Pursuit2703",
-  "description": "Razer-style virtual 7.1 surround toggle with a bass control",
+  "description": "Razer-style virtual 7.1 surround toggle with bass, room and rear-spread controls",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Sound FX",
-    "description": "Razer-style virtual 7.1 surround toggle with a bass control",
+    "description": "Razer-style virtual 7.1 surround toggle with bass, room and rear-spread controls",
     "category": "Audio",
     "allowMultiple": false,
     "defaultSection": "right"
